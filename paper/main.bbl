@@ -1,0 +1,117 @@
+\begin{thebibliography}{17}
+\providecommand{\natexlab}[1]{#1}
+\providecommand{\url}[1]{\texttt{#1}}
+\expandafter\ifx\csname urlstyle\endcsname\relax
+  \providecommand{\doi}[1]{doi: #1}\else
+  \providecommand{\doi}{doi: \begingroup \urlstyle{rm}\Url}\fi
+
+\bibitem[Badithela et~al.(2026)Badithela, Snyder, Yin, Sceats, Pappas, Matni,
+  Itkina, Nishimura, and Majumdar]{badithela2026anyrank}
+A.~Badithela, D.~Snyder, T.~Yin, J.~Sceats, G.~Pappas, N.~Matni, M.~Itkina,
+  H.~Nishimura, and A.~Majumdar.
+\newblock {AnyRank}: Reliable anytime policy ranking via sequential testing.
+\newblock In \emph{Conference on Robot Learning (CoRL)}, 2026.
+\newblock arXiv:2610.14603.
+
+\bibitem[Chi et~al.(2023)Chi, Feng, Du, Xu, Cousineau, Burchfiel, and
+  Song]{chi2023diffusion}
+C.~Chi, S.~Feng, Y.~Du, Z.~Xu, E.~Cousineau, B.~Burchfiel, and S.~Song.
+\newblock Diffusion policy: Visuomotor policy learning via action diffusion.
+\newblock In \emph{Robotics: Science and Systems (RSS)}, 2023.
+
+\bibitem[Corvelo~Benz et~al.(2025)Corvelo~Benz, Tsirtsis, Straitouri, Chatzi,
+  Artola~Velasco, Thejaswi, and Gomez-Rodriguez]{corvelobenz2025coupled}
+N.~Corvelo~Benz, S.~Tsirtsis, E.~Straitouri, I.~Chatzi, A.~Artola~Velasco,
+  S.~Thejaswi, and M.~Gomez-Rodriguez.
+\newblock Evaluation of large language models via coupled token generation.
+\newblock \emph{arXiv preprint arXiv:2502.01754}, 2025.
+
+\bibitem[Fu et~al.(2020)Fu, Kumar, Nachum, Tucker, and Levine]{fu2020d4rl}
+J.~Fu, A.~Kumar, O.~Nachum, G.~Tucker, and S.~Levine.
+\newblock {D4RL}: Datasets for deep data-driven reinforcement learning.
+\newblock \emph{arXiv preprint arXiv:2004.07219}, 2020.
+
+\bibitem[Howard et~al.(2021)Howard, Ramdas, McAuliffe, and
+  Sekhon]{howard2021time}
+S.~R. Howard, A.~Ramdas, J.~McAuliffe, and J.~Sekhon.
+\newblock Time-uniform, nonparametric, nonasymptotic confidence sequences.
+\newblock \emph{The Annals of Statistics}, 49\penalty0 (2):\penalty0
+  1055--1080, 2021.
+
+\bibitem[Islam(2026)]{islam2026verifying}
+R.~Islam.
+\newblock Verifying test-state identity in paired evaluation of
+  vision-language-action models.
+\newblock \emph{arXiv preprint arXiv:2611.00896}, 2026.
+
+\bibitem[Lipman et~al.(2023)Lipman, Chen, Ben-Hamu, Nickel, and
+  Le]{lipman2023flow}
+Y.~Lipman, R.~T.~Q. Chen, H.~Ben-Hamu, M.~Nickel, and M.~Le.
+\newblock Flow matching for generative modeling.
+\newblock In \emph{International Conference on Learning Representations
+  (ICLR)}, 2023.
+
+\bibitem[Liu et~al.(2023)Liu, Gong, and Liu]{liu2023flow}
+X.~Liu, C.~Gong, and Q.~Liu.
+\newblock Flow straight and fast: Learning to generate and transfer data with
+  rectified flow.
+\newblock In \emph{International Conference on Learning Representations
+  (ICLR)}, 2023.
+
+\bibitem[Luo et~al.(2026)Luo, Watson, Sharma, Yang, Qi, Schmerling, Veer,
+  Ivanovic, and Pavone]{luo2026x4val}
+R.~Luo, M.~Watson, A.~Sharma, H.~Yang, H.~Qi, E.~Schmerling, S.~Veer,
+  B.~Ivanovic, and M.~Pavone.
+\newblock {X4Val}: Learning neural surrogates for variance-reduced policy
+  evaluation.
+\newblock \emph{arXiv preprint arXiv:2606.05159}, 2026.
+
+\bibitem[Ma et~al.(2026)Ma, Shi, and Xu]{ma2026twin}
+Y.~Ma, H.~Shi, and X.~Xu.
+\newblock Twin rollouts: Noise-coupled counterfactual branching in interactive
+  video world models.
+\newblock \emph{arXiv preprint arXiv:2608.08982}, 2026.
+
+\bibitem[Ng and Jordan(2000)]{ng2000pegasus}
+A.~Y. Ng and M.~I. Jordan.
+\newblock {PEGASUS}: A policy search method for large {MDPs} and {POMDPs}.
+\newblock In \emph{Uncertainty in Artificial Intelligence (UAI)}, 2000.
+
+\bibitem[Nichol and Dhariwal(2021)]{nichol2021improved}
+A.~Q. Nichol and P.~Dhariwal.
+\newblock Improved denoising diffusion probabilistic models.
+\newblock In \emph{International Conference on Machine Learning (ICML)}, 2021.
+
+\bibitem[Rajeswaran et~al.(2018)Rajeswaran, Kumar, Gupta, Vezzani, Schulman,
+  Todorov, and Levine]{rajeswaran2018learning}
+A.~Rajeswaran, V.~Kumar, A.~Gupta, G.~Vezzani, J.~Schulman, E.~Todorov, and
+  S.~Levine.
+\newblock Learning complex dexterous manipulation with deep reinforcement
+  learning and demonstrations.
+\newblock In \emph{Robotics: Science and Systems (RSS)}, 2018.
+
+\bibitem[Sakib(2026)]{sakib2026luck}
+N.~Sakib.
+\newblock Luck is not skill: When do paired rollouts help group-relative {RL}
+  of {LLM} agents?
+\newblock \emph{arXiv preprint arXiv:2609.24144}, 2026.
+
+\bibitem[Sharma(2025)]{sharma2025pairing}
+U.~Sharma.
+\newblock When does pairing seeds reduce variance? {E}vidence from a
+  multi-agent economic simulation.
+\newblock \emph{arXiv preprint arXiv:2512.24145}, 2025.
+
+\bibitem[Song et~al.(2021)Song, Meng, and Ermon]{song2021ddim}
+J.~Song, C.~Meng, and S.~Ermon.
+\newblock Denoising diffusion implicit models.
+\newblock In \emph{International Conference on Learning Representations
+  (ICLR)}, 2021.
+
+\bibitem[Waudby-Smith and Ramdas(2024)]{waudbysmith2024estimating}
+I.~Waudby-Smith and A.~Ramdas.
+\newblock Estimating means of bounded random variables by betting.
+\newblock \emph{Journal of the Royal Statistical Society: Series B (Statistical
+  Methodology)}, 86\penalty0 (1):\penalty0 1--27, 2024.
+
+\end{thebibliography}
