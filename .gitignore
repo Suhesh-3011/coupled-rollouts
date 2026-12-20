@@ -221,3 +221,22 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# --- Coupled Rollouts project ---
+# Datasets are downloaded by download_data.py / minari, never committed
+data/
+# Colab result archives (the unzipped folders are committed instead)
+*.zip
+# LaTeX build artifacts (main.bbl is kept for arXiv)
+paper/*.aux
+paper/*.log
+paper/*.out
+paper/*.blg
+paper/*.synctex.gz
+paper/*.fdb_latexmk
+paper/*.fls
+# Notebook-generated working directories
+coupled_rollouts_gpu/
+coupled_rollouts_ddpm/
+coupled_rollouts_phase3_3d/
+coupled_rollouts_phase4/

@@ -1,0 +1,357 @@
+\documentclass[11pt]{article}
+\pdfoutput=1
+
+\usepackage[margin=1in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{xcolor}
+\usepackage{caption}
+\usepackage[section]{placeins}
+\usepackage[numbers,sort&compress]{natbib}
+\usepackage[colorlinks=true,linkcolor=blue!60!black,citecolor=blue!60!black,urlcolor=blue!60!black]{hyperref}
+
+\captionsetup{font=small,labelfont=bf}
+\newtheorem{proposition}{Proposition}
+
+\title{\textbf{When and Why Latent Noise Coupling Reduces Closed-Loop Evaluation Variance of Generative Robot Policies}}
+
+\author{
+  \textbf{Suhesh S} \\
+  SASTRA Deemed University, Thanjavur, India \\
+  \texttt{suheshsen@gmail.com}
+}
+\date{}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Comparing generative robot policies such as Diffusion Policy or Flow-Matching controllers takes hundreds of closed-loop rollouts because outcomes depend on both initial states and per-chunk sampling noise. Common Random Numbers (CRN) benchmarks match initial states with independent policy noise, while deterministic zero-noise evaluation changes the tested policy: on 3D 28-DoF \texttt{AdroitHandDoor-v1}, $z_t = 0$ cuts Flow-Matching success from $21.6\%$ to $9.6\%$, deterministic DDIM ($\eta = 0, z_S = 0$) drops DDPM success from $14.6\%$ to $1.0\%$, and random-prior DDIM shifts success by $+7.4$ percentage points.
+
+We study when and why coupling internal policy noise reduces closed-loop variance across 28 state-based policy comparisons ($N = 500$ pairs each) on 2D \texttt{PushT} and 3D \texttt{AdroitHandDoor} for Flow Matching and 50-step Stochastic DDPM. Variance reduction over CRN tracks the normalized zero-rollout action gap $\tilde{\varepsilon}_0 = \varepsilon_0 / \varepsilon_{\mathrm{indep}}$ computed offline on cached states without rollouts (pooled Spearman $\rho = -0.93$, cluster-bootstrap 95\% CI $[-0.98, -0.88]$, per-suite $\rho \in [-1.00, -0.83]$), whereas performance gap $|\Delta|$ shows little partial correlation given $\tilde{\varepsilon}_0$ ($r = -0.25$). Below an observed threshold $\tilde{\varepsilon}_0 \lesssim 0.25$ (nearby checkpoints, \texttt{INT8} quantization at $3.66\times$, smoothness fine-tuning at $2.95\times$), coupling cuts continuous variance by $2.0\times$--$7.9\times$ (up to $3.75\times$ binary) over CRN, decaying to $\sim 1.0\times$ as $\tilde{\varepsilon}_0 \to 1$. In Stochastic DDPM, sharing only $z_S$ gives no gain ($0.96\times$--$1.08\times$); the full reverse noise path must be coupled.
+\end{abstract}
+
+\section{Introduction}
+
+Closed-loop evaluation remains a practical bottleneck in robot learning. Generative controllers, including Diffusion Policy \citep{chi2023diffusion} and flow-matching policies \citep{lipman2023flow,liu2023flow}, produce action chunks by passing Gaussian draws $z_t \sim \mathcal{N}(0, I)$ through iterative reverse denoising or learned ODE vector fields. Because hardware trials and contact-rich simulations are expensive, checkpoints, fine-tuning objectives, quantization bit-widths, and ODE solver budgets are typically compared on 50--100 rollouts per policy. At that sample size, Monte Carlo noise often masks policy differences of $3\%$--$8\%$.
+
+Randomness in an action-chunked rollout enters through two sources: exogenous scene variation $s_0 \sim \mu_0$ (initial object poses, robot configuration, and environment disturbances), and endogenous policy draws $z_{0:K-1} \stackrel{\mathrm{i.i.d.}}{\sim} \mathcal{N}(0, I)$ sampled at each receding-horizon chunk index $k = 0, \dots, K-1$. Paired robot benchmarks control exogenous variation by matching initial states across candidate policies via Common Random Numbers (CRN) or PEGASUS \citep{ng2000pegasus}, as audited for Vision-Language-Action (VLA) harnesses by \citet{islam2026verifying} and studied in multi-agent simulations and RL rollout schedules by \citet{sharma2025pairing} and \citet{sakib2026luck}. Other variance-reduction methods fit neural control-variate surrogates on historical robot logs \citep{luo2026x4val} or stop early with anytime-valid confidence sequences \citep{badithela2026anyrank,howard2021time,waudbysmith2024estimating}. In open-loop language model evaluation, \citet{corvelobenz2025coupled} showed that coupling token-sampling noise across models cuts required sample sizes by up to 75\%.
+
+Sharing internal policy seeds in closed-loop robotics is a straightforward extension of CRN, and we do not present seed pairing itself as a new method. The open question is dynamical: closed-loop physical control feeds every action difference back into future states and contact transitions. Even if two policies map the same initial draw $z_0$ to nearby actions ($\|a_A(0) - a_B(0)\| = \varepsilon_0 \ll 1$), small state differences alter subsequent observations $o_A(t) \neq o_B(t)$, grow or funnel through contact mechanics, and eventually decorrelate the two trajectories even when all later draws $z_k$ match. Practitioners therefore need to know when latent coupling holds over a task horizon and how to predict the expected variance reduction before running rollouts.
+
+We investigate these questions across 28 state-based policy comparisons ($N = 500$ episode pairs each, six experimental suites) on 2D \texttt{PushT} and 3D 28-DoF \texttt{AdroitHandDoor-v1}. Our main contributions are:
+\begin{enumerate}
+  \item We show that the normalized zero-rollout action gap $\tilde{\varepsilon}_0 = \varepsilon_0 / \varepsilon_{\mathrm{indep}}$, measured offline on cached states without environment steps, predicts closed-loop variance reduction over CRN across all six suites (per-suite Spearman $\rho \in [-1.00, -0.83]$; pooled $\rho = -0.934$, 6-suite cluster-bootstrap 95\% CI $[-0.975, -0.885]$), while $|\Delta|$ contributes little once $\tilde{\varepsilon}_0$ is controlled for (partial rank $r = -0.249$). We also verify exact self-coupling ($\pi_A = \pi_B \implies d(t) \equiv 0$), show that fair deterministic DDIM ($\eta = 0, z_S = 0$)~\citep{song2021ddim} collapses 3D door-opening success ($14.6\% \to 1.0\%$, $p = 3.6 \times 10^{-17}$) whereas random-prior DDIM shifts binary success by $+7.4$ percentage points ($p = 1.6 \times 10^{-4}$), and show that stochastic DDPM requires coupling the entire reverse denoising path (\texttt{Init-$z_S$ Only} gives $0.96\times$--$1.08\times$).
+  \item We test logarithmic coupling-horizon scaling (Proposition~\ref{prop:horizon}) across both policy distance and separation threshold $\delta$: 2D \texttt{PushT} gives sampler-invariant slopes ($30.51 \pm 2.36$ for Flow Matching vs.\ $29.45 \pm 2.38$ for DDPM), and 3D \texttt{AdroitHandDoor} threshold sweeps ($\delta \in [2, 20]\text{ cm}$) give implied expansion rates consistent with independently measured per-chunk contact ($0.0157$ vs.\ $0.0161\text{ step}^{-1}$) and free-space ($0.0303$ vs.\ $0.0319\text{ step}^{-1}$) kinematics, together with an uncensored $\delta = 5\text{ cm}$ across-pair fit ($R^2 = 0.9063$).
+  \item On eight 3D deployment modifications (solver step reduction, smoothness fine-tuning, and weight quantization), modifications below an observed threshold $\tilde{\varepsilon}_0 \lesssim 0.25$ narrow 95\% confidence intervals by up to $1.91\times$ ($3.66\times$ variance reduction on \texttt{INT8}; $2.95\times$ on \texttt{CFM SmoothFT}, raising paired-bootstrap Empirical-Bernstein sequential power from $28.9\%$ to $61.3\%$ on raw draws and from $19.1\%$ to $83.2\%$ at the pooled gap, and cutting \texttt{DDPM SmoothFT} median stopping from $296$ to $175$ pairs). We also inspect \texttt{AdroitHandDoor-v1}'s MuJoCo Coulomb latch parameters, verify that pure action jitter produces $<0.01$ progress, and propose mechanical dither against static latch friction as a physical hypothesis for why moderate solver and quantization errors increase door opening.
+  \item We quantify two practical limits of coupling: cross-seed pairing reverts to CRN even under $K = 64$ discrete action-space Optimal Transport ($\varepsilon_0 \propto K^{-0.22}$, effective dimension $\approx 4.5$), and physical initial-state reset jitter erodes coupling by $5\text{ mm}$ on 2D \texttt{PushT} while leaving $1.36\times$ progress ($p = 0.0002$) and $1.25\times$ binary ($p = 0.0126$) gains at $20\text{ mm}$ on 3D \texttt{AdroitHandDoor}.
+\end{enumerate}
+
+\section{Related Work}
+
+\paragraph{Paired Seeds, Common Random Numbers, and Robot Evaluation.}
+Pairing random numbers across candidate controllers goes back to classical simulation CRN and PEGASUS \citep{ng2000pegasus}. \citet{sharma2025pairing} examined shared PRNG seeds in multi-agent economic simulations, and \citet{sakib2026luck} paired exogenous environment-fault and grader-flip schedules across group-relative RL rollouts of LLM agents, separating reward-contrast variance from policy-gradient variance. For VLA benchmarking, \citet{islam2026verifying} showed that vectorized environment autoresets can silently break initial-state matching when episodes end at different steps; we enforce explicit state-reset locking and self-coupling checks throughout our experiments. From a different angle, X4Val \citep{luo2026x4val} lowers real-robot evaluation variance by up to $38.4\%$ ($\approx 1.62\times$) using neural control-variate surrogates trained on unpaired historical and simulation data. Learned control variates and latent noise coupling act on different variance terms and can be used together.
+
+\paragraph{Coupled Generation in LLMs and World Models.}
+\citet{corvelobenz2025coupled} introduced Gumbel-coupled token sampling for open-loop LLM evaluation, cutting sample requirements by up to 75\% when there is no closed-loop environment feedback. In interactive video world models, \citet{ma2026twin} share exogenous world-model noise across factual and counterfactual action branches for causal inspection rather than two-policy comparison.
+
+\paragraph{Sequential Policy Ranking and Generative Control.}
+AnyRank \citep{badithela2026anyrank} combines time-uniform confidence sequences \citep{howard2021time} with graphical multiple testing to cut hardware evaluation trials by roughly half. Latent noise coupling tightens predictable Empirical-Bernstein confidence sequences \citep{waudbysmith2024estimating} by reducing per-pair difference variance when candidate policies stay dynamically aligned. For generative visuomotor architectures, including Diffusion Policy \citep{chi2023diffusion,nichol2021improved}, deterministic DDIM \citep{song2021ddim}, and Conditional Flow Matching or Rectified Flow \citep{lipman2023flow,liu2023flow}, independent-coupling Flow Matching does not guarantee an optimal-transport map \citep{liu2023flow}; we therefore treat partial cross-seed alignment (Section~\ref{sec:ot}) strictly as an empirical observation.
+
+\section{Problem Formulation and Theory}
+
+\subsection{Closed-Loop Rollouts of Action-Chunked Generative Policies}
+Consider deterministic dynamics $s_{t+1} = F(s_t, u_t)$ with initial state distribution $s_0 \sim \mu_0$ and observation map $o_t = h(s_t)$ (for stochastic transitions, environment noise is folded into $s_0$ via PEGASUS). An action-chunked policy $\pi_\theta$ with observation history $H_o$, prediction horizon $H_p$, and execution horizon $H_e \le H_p$ evaluates a transport or denoising map $f_\theta$ every $H_e$ steps at chunk indices $k = 0, \dots, K-1$ ($t_k = k H_e$):
+\begin{equation}
+  A_k = f_\theta(\bar{o}_{t_k}, z_k) \in \mathbb{R}^{H_p \times d_a}, \qquad z_k \stackrel{\mathrm{i.i.d.}}{\sim} \mathcal{N}(0, I),
+\end{equation}
+where $z_k \in \mathbb{R}^{H_p \times d_a}$ for single-prior ODE samplers and $z_k \in \mathbb{R}^{S \times H_p \times d_a}$ for $S$-step stochastic DDPM samplers, executing $u_{t_k + j} = A_k[j]$ for $j = 0, \dots, H_e - 1$. Let $X(\theta; s_0, \mathbf{z}) \in [0, 1]$ denote a bounded episode score, either binary task completion $Y \in \{0, 1\}$ or continuous geometric progress $C \in [0, 1]$. To estimate $\Delta = \mathbb{E}[X(\theta_A; s_0, \mathbf{z})] - \mathbb{E}[X(\theta_B; s_0', \mathbf{z}')]$ from $N$ episode pairs, we compare three unbiased designs:
+\begin{enumerate}
+  \item \emph{Independent:} $s_0^{(i,A)} \perp s_0^{(i,B)}$ and $\mathbf{z}^{(i,A)} \perp \mathbf{z}^{(i,B)}$.
+  \item \emph{Scene-Paired (CRN):} $s_0^{(i,A)} = s_0^{(i,B)} = s_0^{(i)}$, with $\mathbf{z}^{(i,A)} \perp \mathbf{z}^{(i,B)}$.
+  \item \emph{Fully Coupled:} $s_0^{(i,A)} = s_0^{(i,B)} = s_0^{(i)}$ and $z_k^{(i,A)} = z_k^{(i,B)} = z_k^{(i)}$ for all chunks $k$.
+\end{enumerate}
+
+\subsection{Marginal Unbiasedness and Bias of Zero-Noise Evaluation}
+
+\begin{proposition}[Unbiasedness and Discordance Decomposition]
+\label{prop:unbiased}
+For any joint distribution $(s_0, \mathbf{z}^A, \mathbf{z}^B)$ with standard normal marginals $\mathbf{z}^A \sim \mathcal{N}(0, I)^{\otimes K}$ and $\mathbf{z}^B \sim \mathcal{N}(0, I)^{\otimes K}$, the paired mean $\hat{\Delta}_N = \frac{1}{N}\sum_{i=1}^N (X_A^{(i)} - X_B^{(i)})$ satisfies $\mathbb{E}[\hat{\Delta}_N] = \Delta$ with variance $\frac{1}{N}\mathrm{Var}(X_A - X_B)$, where $\mathrm{Var}(C_A - C_B) = \mathrm{Var}(C_A) + \mathrm{Var}(C_B) - 2\,\mathrm{Cov}(C_A, C_B)$ for continuous outcomes and $\mathrm{Var}(Y_A - Y_B) = D - \Delta^2$ for binary outcomes with discordance $D = \Pr[Y_A \neq Y_B]$.
+\end{proposition}
+\begin{proof}
+Unbiasedness follows from linearity of expectation and marginal preservation. For $Y_A, Y_B \in \{0, 1\}$, $(Y_A - Y_B)^2 = \mathbf{1}[Y_A \neq Y_B]$, so $\mathbb{E}[(Y_A - Y_B)^2] - (\mathbb{E}[Y_A - Y_B])^2 = D - \Delta^2$.
+\end{proof}
+
+Setting $z_k = 0$ in ODE samplers (Flow Matching or deterministic DDIM) removes policy sampling variance, but replaces the deployed stochastic policy $\pi_\theta$ with a deterministic surrogate $\tilde{\pi}_\theta(\bar{o}) = f_\theta(\bar{o}, 0)$. Because contact-rich rollout scores depend nonlinearly on trajectory modes and threshold crossings, $\mathbb{E}_{\mathbf{z}}[X(\theta; s_0, \mathbf{z})] \neq X(\theta; s_0, \mathbf{0})$. On multimodal demonstrations, zeroing latent noise averages distinct action modes and can stall trajectories against obstacles or high-friction joints.
+
+\subsection{Closed-Loop Coupling Horizon ($T_{\mathrm{couple}}$)}
+Let $d(t) = \|s_A(t) - s_B(t)\|$ denote physical state separation starting from $s_A(0) = s_B(0) = s_0$ under shared noise, let $\varepsilon_0$ be the initial coupled action discrepancy on the executed prefix $H_e$, and define the normalized zero-rollout gap $\tilde{\varepsilon}_0 = \varepsilon_0 / \varepsilon_{\mathrm{indep}} \in [0, 1]$ relative to independent noise draws.
+
+\begin{proposition}[Effective Exponential Divergence and Coupling-Horizon Scaling]
+\label{prop:horizon}
+Suppose coupled trajectories pass through an initial neutral or contracting phase $[0, T_0)$ of length $T_0 \ge 0$ ($\lambda \le 0$), after which state separation follows the phase-averaged exponential approximation $d(t) \approx c_0 \varepsilon_0 \exp(\bar{\lambda}(t - T_0))$ with rate $\bar{\lambda} > 0$ up to threshold $\delta > c_0 \varepsilon_0$. Then $T_{\mathrm{couple}}(\delta) = \inf\{t : d(t) \ge \delta\}$ satisfies:
+\begin{equation}
+  T_{\mathrm{couple}}(\delta) \approx T_0 + \frac{1}{\bar{\lambda}} \log\!\left(\frac{\delta}{\varepsilon_0}\right) - \frac{\log c_0}{\bar{\lambda}}.
+\end{equation}
+\end{proposition}
+Two manipulation regimes appear in our experiments. In damped Cartesian PD pushing (\texttt{2D PushT}), stabilizing free-space tracking gives $\lambda_{\mathrm{free}} \le 0$, so $T_0 = T_{\mathrm{free}} > 0$ and $\bar{\lambda} = \lambda_{\mathrm{contact}}$. In high-DoF joint-space reaching and prehensile caging (\texttt{3D AdroitHandDoor}), 28-DoF free-space reaching already diverges ($\lambda_{\mathrm{free}} > 0$, $T_0 = 0$) while handle caging can temporarily reduce local $\lambda_{\mathrm{contact}}$. Proposition~\ref{prop:horizon} implies two testable derivatives: $\partial T_{\mathrm{couple}}(\delta) / \partial \log \delta \approx 1/\bar{\lambda}$ at fixed $\varepsilon_0$, and $\partial T_{\mathrm{couple}}(\delta) / \partial \log(1/\varepsilon_0) \approx 1/\bar{\lambda}$ at fixed uncensored $\delta$.
+
+\subsection{Action-Space Empirical Optimal Transport}
+When candidate policies do not share an aligned latent space, one can draw $K$ i.i.d.\ chunks $\{A^{(i)}\}_{i=1}^K \sim \pi_A(\cdot \mid \bar{o}_A)$ and $\{B^{(j)}\}_{j=1}^K \sim \pi_B(\cdot \mid \bar{o}_B)$, solve the $K \times K$ linear assignment $\pi^* = \arg\min_{\pi \in S_K} \sum_{i=1}^K \|A^{(i)}_{0:H_e} - B^{(\pi(i))}_{0:H_e}\|_2^2$, draw $U \sim \mathrm{Uniform}(\{1,\dots,K\})$, and execute $(A^{(U)}, B^{(\pi^*(U))})$.
+
+\begin{proposition}[Exact Marginal Unbiasedness of Empirical OT Coupling]
+\label{prop:ot}
+For any $K \ge 1$ and any $(\bar{o}_A, \bar{o}_B)$, $A^{(U)} \sim \pi_A(\cdot \mid \bar{o}_A)$ and $B^{(\pi^*(U))} \sim \pi_B(\cdot \mid \bar{o}_B)$ exactly.
+\end{proposition}
+\begin{proof}
+$U$ is independent of $\{A^{(i)}\}$. Since $\pi^* \in S_K$ is a bijection for every sample realization, conditioning on the drawn batches gives $\frac{1}{K}\sum_{u=1}^K \mathbf{1}[B^{(\pi^*(u))} \in E] = \frac{1}{K}\sum_{j=1}^K \mathbf{1}[B^{(j)} \in E]$ for any measurable $E$; taking expectations gives $\Pr[B^{(\pi^*(U))} \in E] = \Pr[B^{(1)} \in E]$.
+\end{proof}
+
+\section{Experiments}
+
+\subsection{Experimental Setup and Statistical Protocol}
+\paragraph{2D Planar Pushing (\texttt{PushT-v0}).}
+We first test on \texttt{gym\_pusht/PushT-v0} (18D keypoint and pusher observations in $[0, 512]^2$, 2D PD target actions at 10 Hz, $T_{\max} = 300$). Because \texttt{gym\_pusht} clips per-step reward at $0.95$, we record unclipped geometric overlap \texttt{max\_coverage} $\in [0, 1]$ together with binary completion (\texttt{coverage > 0.95}), locking initial test states \citep{islam2026verifying} through explicit 5D state resets. We train 3.32M-parameter 1D FiLM-ResNet policies ($H_o = 2, H_p = 16, H_e = 8$, width 256, 6 residual blocks, EMA 0.995) on the 206-episode \texttt{lerobot/pusht\_keypoints} dataset (25,650 windows) for 400 epochs across seeds 0 and 1, for both 10-step midpoint Conditional Flow Matching and 50-step squared-cosine Stochastic DDPM \citep{chi2023diffusion,nichol2021improved}. A smaller 115K-parameter model (120 epochs) is used for $K \in [4, 64]$ empirical OT scaling sweeps.
+
+\paragraph{Statistical Protocol.}
+Each GPU comparison uses $N = 500$ episode pairs. Independent baseline variance is estimated with the zero-covariance identity $\widehat{\mathrm{Var}}_{\mathrm{ind}}(X_A - X_B) = \widehat{\mathrm{Var}}(X_A) + \widehat{\mathrm{Var}}(X_B)$. Variance reduction ratios report 2,000-resample paired bootstrap 95\% confidence intervals and two-sided 5,000-sign-permutation $p$-values on centered squared residuals. On \texttt{PushT}, state separation combines pusher distance, block translation, and $50\times$ wrapped block angle ($\delta = 50$ px), with per-chunk log-expansion $\lambda = \frac{1}{8}\log(d(t+8)/d(t))$ computed for $t \ge 8$ across free-space and contact chunks.
+
+\subsection{2D Flow-Matching Checkpoint Sweep and Horizon Scaling ($N = 500$)}
+
+\begin{table}[t]
+\centering
+\caption{2D \texttt{PushT} Conditional Flow Matching sweep ($N = 500$ pairs against reference \texttt{s1\_ep400}, $p_B = 0.514$). Bold speedups denote 95\% bootstrap CIs excluding $1.0$.}
+\label{tab:pusht_cfm}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{lccccccc}
+\toprule
+Policy Pair & $p_A / p_B$ & $\varepsilon_0$ Coup (Ind) & $T_{\mathrm{couple}}$ Coup (CRN) & $\lambda_{\mathrm{free}} / \lambda_{\mathrm{contact}}$ & $D$: Ind $\to$ CRN $\to$ Coup & Bin Speedup vs.\ Ind / CRN [95\% CI] & Cov Speedup vs.\ Ind / CRN [95\% CI] \\
+\midrule
+20ep (380 vs 400) & 0.554 / 0.514 & 0.45 px (11.58) & 145.0 (53.5) & $-0.0037 / +0.0194$ & $0.494 \to 0.448 \to 0.312$ & \textbf{1.59$\times$} [1.40,1.82] / \textbf{1.44$\times$} [1.23,1.68] & \textbf{8.56$\times$} [4.90,19.67] / \textbf{2.56$\times$} [1.39,5.84] \\
+40ep (360 vs 400) & 0.506 / 0.514 & 0.82 px (11.67) & 128.5 (51.0) & $+0.0001 / +0.0218$ & $0.499 \to 0.444 \to 0.408$ & \textbf{1.22$\times$} [1.10,1.36] / 1.08$\times$ [0.94,1.24] & \textbf{8.72$\times$} [5.16,18.66] / \textbf{3.12$\times$} [1.87,6.43] \\
+100ep (300 vs 400) & 0.590 / 0.514 & 2.41 px (12.04) & 101.0 (49.0) & $-0.0016 / +0.0247$ & $0.490 \to 0.420 \to 0.388$ & \textbf{1.28$\times$} [1.15,1.42] / 1.10$\times$ [0.95,1.26] & \textbf{4.84$\times$} [3.10,8.59] / 1.43$\times$ [0.84,2.53] \\
+200ep (200 vs 400) & 0.572 / 0.514 & 6.82 px (15.93) & 71.5 (40.0) & $-0.0009 / +0.0292$ & $0.492 \to 0.394 \to 0.454$ & 1.09$\times$ [1.00,1.20] / 0.87$\times$ [0.76,1.00] & \textbf{2.50$\times$} [1.76,3.79] / 1.21$\times$ [0.87,1.69] \\
+Cross-seed (s0 vs s1) & 0.552 / 0.514 & 12.42 px (18.45) & 39.0 (30.5) & $+0.0016 / +0.0273$ & $0.494 \to 0.434 \to 0.434$ & \textbf{1.14$\times$} [1.04,1.27] / 1.00$\times$ [0.88,1.15] & \textbf{1.85$\times$} [1.43,2.54] / 1.02$\times$ [0.80,1.29] \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=0.98\textwidth]{figures/fig1_pusht_cfm_sweep.png}
+  \caption{2D \texttt{PushT} Conditional Flow Matching ($N = 500$): logarithmic coupling-horizon scaling $T_{\mathrm{couple}}$ vs.\ $\log(50/\varepsilon_0)$ ($R^2 = 0.9824$) and variance speedups across checkpoint distances.}
+  \label{fig:pusht_cfm}
+\end{figure}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=0.92\textwidth]{figures/fig2_pusht_divergence.png}
+  \caption{2D \texttt{PushT} closed-loop median trajectory separation $d(t)$ ($N = 500$) across coupled checkpoint distances vs.\ Scene-Paired CRN (per-chunk $\lambda_{\mathrm{free}}$ vs.\ $\lambda_{\mathrm{contact}}$ values are listed in Table~\ref{tab:pusht_cfm}).}
+  \label{fig:pusht_div}
+\end{figure}
+
+Table~\ref{tab:pusht_cfm} and Figures~\ref{fig:pusht_cfm}--\ref{fig:pusht_div} summarize the 2D \texttt{PushT} Flow-Matching sweep. Regressing median coupling horizon against $\log(50/\varepsilon_0)$ across the five pairs (four of which share the \texttt{s1\_ep400} reference rollouts) gives $T_{\mathrm{couple}} = 30.51 \log(50/\varepsilon_0) + 4.05$ ($R^2 = 0.9824$, slope SE $= 2.36$, 95\% $t$-CI $[23.01, 38.00]$). The horizon-implied rate $\hat{\lambda}_{\mathrm{fit}} = 0.0328\text{ step}^{-1}$ sits roughly $34\%$ above the local per-chunk contact average ($\bar{\lambda}_{\mathrm{contact}} = 0.0245\text{ step}^{-1}$), because discrete T-block contact events occasionally jump across $\delta = 50$ px faster than smooth local slopes.
+
+Divergence on \texttt{PushT} is contact-driven: damped Cartesian PD tracking keeps $\lambda_{\mathrm{free}}$ between $-0.0037$ and $+0.0016\text{ step}^{-1}$, whereas sliding block contacts expand at $\lambda_{\mathrm{contact}}$ between $+0.0194$ and $+0.0292\text{ step}^{-1}$. Because even the closest pair decouples midway through the rollout ($T_{\mathrm{couple}} = 145 < T_{\mathrm{task}} = 300$), continuous coverage gains over CRN are significant at \texttt{20ep} ($2.56\times$) and \texttt{40ep} ($3.12\times$), whereas binary success (\texttt{coverage > 0.95}) improves significantly over CRN only at \texttt{20ep} ($1.44\times$) and drops to $0.87\times$ $[0.76, 1.00]$ at \texttt{200ep} once trajectories separate well before final block alignment.
+
+\subsection{Deterministic $z_t = 0$ Bias and Cross-Seed Empirical OT Limits}
+\label{sec:ot}
+On underfit 115K-parameter multimodal \texttt{PushT} checkpoints ($N = 100$), setting $z_t = 0$ averages left and right pushing modes and drops coverage by $-0.1443$ and $-0.1252$ ($p \le 0.0006$). On converged 3.32M 2D Flow Matching ($N = 500$), however, continuous coverage bias is not statistically significant ($p = 0.118$ and $p = 0.739$; binary shifts $+2.0$ pp and $+5.4$ pp, $p \in [0.034, 0.099]$). Zero-noise ODE evaluation therefore does not fail on every converged 2D policy, although Section~\ref{sec:3d} shows large losses on 3D human demonstrations.
+
+For \texttt{Cross-seed} (\texttt{s0\_ep400} vs.\ \texttt{s1\_ep400}), shared-$z$ coupling gives $1.00\times$ binary and $1.02\times$ coverage speedup over CRN ($\varepsilon_0 = 12.42\text{ px}$, $T_{\mathrm{couple}} = 39.0$). Running Action-Space Empirical OT (Proposition~\ref{prop:ot}) over $K \in \{4, 8, 16, 32, 64\}$ in 16D executed chunk space reveals slow finite-sample decay $\varepsilon_0 \propto K^{-0.22}$ ($33.78 \to 25.48 \to 21.17 \to 19.43 \to 17.87\text{ px}$, with a $16.54\text{ px}$ self-matching noise floor at $K = 64$), matching an effective intrinsic dimension near $4.5$. Standard $K = 1$ shared-$z$ Flow Matching already reaches $12.26\text{ px}$ ($T_{\mathrm{couple}} = 35.5$ vs.\ $14.0$ for $K = 8$ OT), beating $K = 64$ empirical OT without a $64\times$ inference penalty, yet still separating too early to improve upon CRN.
+
+\subsection{2D Reset-Jitter Sensitivity and Stochastic DDPM Full-Path Coupling}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=0.68\textwidth]{figures/fig3_pusht_partial_coupling.png}
+  \caption{2D \texttt{PushT} partial coupling under physical reset jitter $\sigma \in \{0, 2, 5, 10, 20\}$ px ($\approx$ mm, $N = 500$ on \texttt{s1: 380 vs 400}). Gain over noisy scene pairing merges with CRN for $\sigma \ge 5$ px.}
+  \label{fig:pusht_partial}
+\end{figure}
+
+Adding 2D physical reset jitter $\sigma \in \{0, 2, 5, 10, 20\}\text{ px}$ ($\approx$ mm; Figure~\ref{fig:pusht_partial}) steadily shortens $T_{\mathrm{couple}}$ ($145 \to 101 \to 67 \to 40 \to 5.5$ steps). Coverage speedup over Noisy Scene-Paired CRN falls from $2.56\times$ $[1.39, 5.84]$ at $0\text{ px}$ to $1.65\times$ $[0.997, 3.038]$ at $2\text{ px}$, and merges with scene pairing once $\sigma \ge 5\text{ px}$ ($0.87\times$--$1.21\times$).
+
+\begin{table}[t]
+\centering
+\caption{2D \texttt{PushT} Stochastic DDPM ($S = 50$, $N = 500$): \texttt{Init-$z_S$ Only} vs.\ \texttt{Full-Path Coupled}. Bold speedups denote 95\% bootstrap CIs excluding $1.0$.}
+\label{tab:pusht_ddpm}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{lccccccc}
+\toprule
+DDPM Pair ($S=50$) & $p_A / p_B$ & $\varepsilon_0$: Ind / Init-$z_S$ / Full & $T_{\mathrm{couple}}$: CRN / Init / Full & $\lambda_{\mathrm{free}} / \lambda_{\mathrm{contact}}$ & Bin Full vs.\ CRN [95\% CI] ($p$) & Cov Init-$z_S$ vs.\ CRN & Cov Full vs.\ CRN [95\% CI] ($p$) \\
+\midrule
+20ep (380 vs 400) & 0.660 / 0.636 & 11.61 / 11.61 / 0.51 & 54.5 / 54.5 / 139.0 & $-0.0017 / +0.0131$ & \textbf{1.25$\times$} [1.07,1.47] (.0028) & 1.08$\times$ [1.00,1.34] & \textbf{7.36$\times$} [2.57,44.98] (.0008) \\
+40ep (360 vs 400) & 0.658 / 0.636 & 11.43 / 11.42 / 1.08 & 55.0 / 55.0 / 121.0 & $+0.0007 / +0.0176$ & 1.10$\times$ [0.95,1.29] (.181) & 1.07$\times$ [1.00,1.30] & \textbf{3.86$\times$} [1.81,13.44] (.0016) \\
+100ep (300 vs 400) & 0.704 / 0.636 & 12.59 / 12.60 / 3.27 & 52.0 / 51.5 / 98.0 & $-0.0010 / +0.0195$ & 1.07$\times$ [0.92,1.24] (.356) & 1.06$\times$ [0.99,1.27] & \textbf{2.15$\times$} [1.15,4.80] (.0284) \\
+200ep (200 vs 400) & 0.740 / 0.636 & 16.64 / 16.64 / 8.81 & 37.5 / 37.5 / 56.5 & $0.0000 / +0.0252$ & 1.03$\times$ [0.91,1.18] (.651) & 1.05$\times$ [1.00,1.17] & 1.22$\times$ [0.85,1.82] (.267) \\
+Cross-seed (s0 vs s1) & 0.650 / 0.636 & 16.89 / 16.89 / 13.10 & 34.0 / 34.0 / 44.0 & $+0.0066 / +0.0209$ & 1.04$\times$ [0.92,1.19] (.526) & 1.03$\times$ [1.00,1.13] & 1.12$\times$ [0.87,1.49] (.378) \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=0.98\textwidth]{figures/fig4_pusht_ddpm_sweep.png}
+  \caption{2D \texttt{PushT} Stochastic DDPM ($S = 50$, $N = 500$): sharing only initial $z_S$ yields $\approx 1.0\times$, whereas coupling the full 50-step reverse noise path recovers $2.15\times$--$7.36\times$ coverage variance reduction and gives an OLS horizon slope ($29.45 \pm 2.38$) close to Flow Matching.}
+  \label{fig:pusht_ddpm}
+\end{figure}
+
+In 50-step Stochastic DDPM (Table~\ref{tab:pusht_ddpm}, Figure~\ref{fig:pusht_ddpm}), sharing only the initial prior $z_S$ leaves generated chunks uncorrelated ($\varepsilon_0 = 11.61$ vs.\ $11.61$ px independent; $1.03\times$--$1.08\times$ coverage speedup) because reverse Langevin injections $\eta_{S:2}$ overwrite initial alignment within a single denoising call. Coupling the full 50-step noise tensor $(z_S, \eta_{S:2})$ restores $7.36\times$, $3.86\times$, and $2.15\times$ coverage speedups out to \texttt{100ep} ($p < 0.03$) and gives an OLS horizon slope of $29.45 \pm 2.38$ ($R^2 = 0.9808$), within $3.5\%$ of Flow Matching ($30.51 \pm 2.36$). With calibrated predictable plug-in Empirical-Bernstein confidence sequences \citep{waudbysmith2024estimating} ($\alpha = 0.05$, empirical null Type-I rate $0.000$--$0.005$), holding the synthetic shift fixed at $\Delta = +0.03$ on centered \texttt{20ep} residuals raises detection power from $56.4\%$ (CRN) and $61.5\%$ (\texttt{Init-$z_S$}) to $99.9\%$ (Full-Path, median $341$ pairs).
+
+\subsection{3D 28-DoF Dexterous Manipulation (\texttt{AdroitHandDoor-v1}, $N = 500$)}
+\label{sec:3d}
+
+We next evaluate on \texttt{AdroitHandDoor-v1} \citep{rajeswaran2018learning,fu2020d4rl}, a 3D 28-DoF manipulation benchmark (39D observations, 448D predicted chunks $= 16 \times 28$, $H_e = 4$, $T_{\mathrm{task}} = 200$, randomized $10 \times 10 \times 10\text{ cm}$ door position, binary completion \texttt{door\_hinge >= 1.35} rad $\approx 77.3^\circ$, and normalized progress $\mathrm{clip}(\max_t \theta_{\mathrm{door}}(t) / 1.35, 0, 1)$). We train 3.43M-parameter 1D FiLM-ResNet policies (800 epochs, EMA 0.995, seeds 0 and 1) on the 25 human VR demonstrations (\texttt{D4RL/door/human-v2}, 6,729 windows) for both Flow Matching and Stochastic DDPM ($S = 50$). Physical 3D state distance $d_{3\mathrm{D}}(t)$ (cm) combines palm translation, $0.02\times$ hand joint norm, and $30\text{ cm}$-arc latch and hinge angles.
+
+\begin{table}[t]
+\centering
+\caption{3D \texttt{AdroitHandDoor-v1} checkpoint and cross-seed sweeps ($N = 500$ per pair). $*$ marks median $T_{\mathrm{couple}}(\delta = 10\text{ cm})$ right-censored at $T_{\mathrm{task}} = 200$. For 3D DDPM \texttt{Init-$z_S$ Only}, all speedups vs.\ CRN lie in $0.96\times$--$1.00\times$. Bold speedups denote 95\% bootstrap CIs excluding $1.0$.}
+\label{tab:3d_sweep}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{lcccccc}
+\toprule
+3D Policy Family \& Pair & $p_A / p_B$ & $\varepsilon_0$ Coup (Ind / Init-$z_S$) & $T_{\mathrm{couple}}$ Coup (CRN / Init) & $\lambda_{\mathrm{free}} / \lambda_{\mathrm{contact}}$ & Strict Binary vs.\ CRN [95\% CI] ($p$) & Progress vs.\ CRN [95\% CI] ($p$) \\
+\midrule
+3D CFM: 40ep (760 vs 800) & 0.228 / 0.216 & 0.0082 (0.6059) & 200.0* (99.0) & $+0.0258 / +0.0181$ & \textbf{3.49$\times$} [2.54,5.28] (.0002) & \textbf{6.22$\times$} [4.36,9.32] (.0002) \\
+3D CFM: 80ep (720 vs 800) & 0.218 / 0.216 & 0.0169 (0.6052) & 200.0* (99.5) & $+0.0327 / +0.0162$ & \textbf{3.75$\times$} [2.66,5.79] (.0002) & \textbf{7.91$\times$} [5.41,12.49] (.0002) \\
+3D CFM: 200ep (600 vs 800) & 0.226 / 0.216 & 0.0436 (0.6137) & 200.0* (97.5) & $+0.0274 / +0.0169$ & \textbf{3.32$\times$} [2.42,4.85] (.0002) & \textbf{4.04$\times$} [2.91,5.59] (.0002) \\
+3D CFM: 400ep (400 vs 800) & 0.240 / 0.216 & 0.1635 (0.6373) & 144.0 (92.0) & $+0.0448 / +0.0109$ & \textbf{1.54$\times$} [1.24,1.92] (.0002) & \textbf{1.55$\times$} [1.24,1.92] (.0002) \\
+3D CFM: Cross-seed (s0 vs s1) & 0.280 / 0.216 & 0.2978 (0.6229) & 99.0 (88.0) & $+0.0368 / +0.0093$ & 0.97$\times$ [0.82,1.14] (.765) & 1.08$\times$ [0.86,1.37] (.517) \\
+\midrule
+3D DDPM: 40ep (760 vs 800) & 0.126 / 0.148 & 0.0103 (0.5888 / 0.5888) & 200.0* (95.0 / 96.0) & $+0.0241 / +0.0220$ & \textbf{2.80$\times$} [2.00,4.06] (.0002) & \textbf{6.55$\times$} [4.88,9.19] (.0002) \\
+3D DDPM: 80ep (720 vs 800) & 0.130 / 0.148 & 0.0252 (0.5903 / 0.5903) & 200.0* (94.5 / 94.0) & $+0.0184 / +0.0218$ & \textbf{3.40$\times$} [2.41,5.25] (.0002) & \textbf{4.94$\times$} [3.66,7.03] (.0002) \\
+3D DDPM: 200ep (600 vs 800) & 0.186 / 0.148 & 0.0500 (0.5944 / 0.5939) & 193.5 (93.0 / 92.5) & $+0.0336 / +0.0176$ & \textbf{2.00$\times$} [1.54,2.67] (.0002) & \textbf{2.52$\times$} [1.98,3.25] (.0002) \\
+3D DDPM: 400ep (400 vs 800) & 0.192 / 0.148 & 0.1854 (0.6168 / 0.6170) & 160.0 (89.5 / 90.0) & $+0.0383 / +0.0142$ & \textbf{1.38$\times$} [1.14,1.67] (.0008) & \textbf{1.37$\times$} [1.13,1.67] (.0014) \\
+3D DDPM: Cross-seed (s0 vs s1) & 0.336 / 0.148 & 0.2938 (0.6103 / 0.6104) & 100.0 (88.0 / 87.0) & $+0.0371 / +0.0141$ & 1.05$\times$ [0.91,1.20] (.518) & \textbf{1.21$\times$} [1.06,1.38] (.0094) \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=0.98\textwidth]{figures/fig5_3d_door_sweep.png}
+  \caption{3D 28-DoF \texttt{AdroitHandDoor-v1} ($N = 500$): coupling-horizon scaling, Flow-Matching binary and progress variance speedups over CRN, and DDPM \texttt{Init-$z_S$ Only} vs.\ \texttt{Full-Path} ablation.}
+  \label{fig:3d_sweep}
+\end{figure}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=0.90\textwidth]{figures/fig6_3d_divergence_partial.png}
+  \caption{Left: 3D trajectory separation showing free-space growth, handle-caging funneling of uncoupled rollouts ($t \approx 97 \to 130$), and coupled alignment ($<4.2\text{ cm}$ across $200$ steps). Right: monotonic decay under 3D physical door-position reset jitter ($0$--$20\text{ mm}$).}
+  \label{fig:3d_div_partial}
+\end{figure}
+
+\begin{table}[t]
+\centering
+\caption{3D physical door-position reset jitter $\sigma_{3\mathrm{D}}$ along $(x, y, z)$ on 3D Flow Matching \texttt{40ep} ($N = 500$). Bold speedups denote 95\% bootstrap CIs excluding $1.0$.}
+\label{tab:3d_partial}
+\small
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{ccccc}
+\toprule
+3D Reset Jitter $\sigma_{3\mathrm{D}}$ & $T_{\mathrm{couple}}$ (steps) & Progress vs.\ Ind [95\% CI] & Progress vs.\ Noisy CRN [95\% CI] ($p$) & Binary vs.\ Noisy CRN [95\% CI] ($p$) \\
+\midrule
+0.0 mm & 200.0* & \textbf{18.77$\times$} [13.53, 28.11] & \textbf{6.22$\times$} [4.36, 9.32] (.0002) & \textbf{3.49$\times$} [2.54, 5.28] (.0002) \\
+2.0 mm & 200.0* & \textbf{12.21$\times$} [9.33, 17.03] & \textbf{4.12$\times$} [3.02, 5.81] (.0002) & \textbf{2.77$\times$} [2.13, 3.86] (.0002) \\
+5.0 mm & 178.0 & \textbf{6.00$\times$} [4.81, 7.79] & \textbf{1.99$\times$} [1.53, 2.63] (.0002) & \textbf{2.11$\times$} [1.74, 2.66] (.0002) \\
+10.0 mm & 156.5 & \textbf{4.41$\times$} [3.63, 5.52] & \textbf{1.54$\times$} [1.26, 1.93] (.0004) & \textbf{1.40$\times$} [1.14, 1.75] (.0020) \\
+20.0 mm & 98.0 & \textbf{2.70$\times$} [2.32, 3.22] & \textbf{1.36$\times$} [1.16, 1.61] (.0002) & \textbf{1.25$\times$} [1.05, 1.48] (.0126) \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+On 3D \texttt{AdroitHandDoor-v1} (Tables~\ref{tab:3d_sweep}--\ref{tab:3d_partial}, Figures~\ref{fig:3d_sweep}--\ref{fig:3d_div_partial}), zero-noise evaluation strongly biases even converged 3.43M Flow Matching: fixing $z_t = 0$ cuts binary door-opening success from $21.6\%$ to $9.6\%$ (paired McNemar $p = 7.8 \times 10^{-9}$) and drops progress from $0.4859$ to $0.2632$ ($p = 6.5 \times 10^{-33}$). Under stochastic coupling, trajectories across \texttt{40ep--200ep} stay within $4.2$--$7.4\text{ cm}$ for the full $200$-step horizon ($T_{\mathrm{couple}} \ge T_{\mathrm{task}}$), reducing binary variance by $3.32\times$--$3.75\times$ for Flow Matching and $2.00\times$--$3.40\times$ for Full-Path DDPM over CRN ($p = 0.0002$). As checkpoint separation widens, binary speedups decline to $1.38\times$--$1.55\times$ at \texttt{400ep} and $0.97\times$--$1.21\times$ for \texttt{Cross-seed}.
+
+The 3D kinematics also differ structurally from planar pushing. Unconstrained 28-DoF joint-space reaching diverges in free space ($\lambda_{\mathrm{free}} \approx 0.018$--$0.045\text{ step}^{-1} > \lambda_{\mathrm{contact}}$), whereas caging the door handle briefly pulls uncoupled hands together ($10.0\text{ cm} \to 2.5\text{ cm}$ around $t = 97 \to 130$, Figure~\ref{fig:3d_div_partial}) before latch rotation separates them to $18\text{ cm}$. Under 3D door-position reset jitter (Table~\ref{tab:3d_partial}), variance reductions over noisy CRN decrease monotonically from $0$ to $20\text{ mm}$ ($6.22\times \to 1.36\times$ on progress, all $p \le 0.0004$; $3.49\times \to 1.25\times$ on binary, $p = 0.0126$ at $20\text{ mm}$).
+
+\subsection{Real-Gap Deployment Pairs, Fair DDIM Controls, and $\delta$-Sensitivity Sweep}
+
+To evaluate practical deployment modifications with non-zero performance differences alongside three diagnostic controls, we ran an additional $N = 500$ 3D \texttt{AdroitHandDoor-v1} suite (Figures~\ref{fig:real_gaps}--\ref{fig:eps0_law}).
+
+\paragraph{Self-Coupling and Fair DDIM ($\eta = 0$) Controls.}
+Running converged 3D Flow Matching and 3D DDPM against independent copies of themselves under shared $(s_0, z_t)$ ($N = 100$) yields $\max_{i,t} d_{3\mathrm{D}}^{(i)}(t) = 0.0\text{ cm}$ and $D = 0.0$. Testing exact DDIM ODE sampling ($\eta = 0$)~\citep{song2021ddim} on the trained 3D DDPM weights ($N = 500$, Figure~\ref{fig:real_gaps}B) exposes two issues with deterministic diffusion evaluation: zero-prior DDIM ($\eta = 0, z_S = 0$) drops door-opening success from $14.6\%$ (deployed DDPM) to $1.0\%$ at $S = 50$ ($p = 3.59 \times 10^{-17}$; progress $0.5751 \to 0.0775$, $p = 1.87 \times 10^{-112}$) and $0.0\%$ at strided $S = 10$ ($p = 2.12 \times 10^{-22}$), while random-prior DDIM ($\eta = 0, z_S \sim \mathcal{N}(0, I)$, $S = 50$) remains stochastic across episodes and shifts binary completion by $+7.4$ percentage points relative to deployed $\eta = 1$ DDPM ($14.6\% \to 22.0\%$, $p = 1.58 \times 10^{-4}$).
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=0.99\textwidth]{figures/fig7_real_gaps_and_ddim.png}
+  \caption{3D \texttt{AdroitHandDoor-v1} deployment comparisons and controls ($N = 500$): (A) variance speedups over CRN across solver step reduction, smoothness fine-tuning, and weight quantization; (B) fair DDIM ($\eta = 0$) deterministic and random-prior controls; (C) per-episode $T_{\mathrm{couple}}(\delta)$ across $\delta \in [2, 20]\text{ cm}$.}
+  \label{fig:real_gaps}
+\end{figure}
+
+\begin{table}[t]
+\centering
+\caption{3D deployment modifications ($N = 500$, ordered by zero-rollout $\tilde{\varepsilon}_0 = \varepsilon_0 / \varepsilon_{\mathrm{indep}}$). Columns report 95\% CI half-widths and with-replacement paired-bootstrap Empirical-Bernstein sequential power ($\alpha = 0.05$, $T_{\max} = 500$) on raw draws and at the pooled gap $\hat{\Delta}_{\mathrm{pool}}$. Bold speedups denote 95\% bootstrap CIs excluding $1.0$.}
+\label{tab:real_gaps}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{lccccc}
+\toprule
+Deployment Pair ($N = 500$) & $\tilde{\varepsilon}_0$ / $T_{\mathrm{couple}}(10\text{cm})$ & Pooled Gap: Bin / Prog (95\% CI: Coup vs.\ CRN) & Bin vs.\ CRN [95\% CI] ($p$) & Prog vs.\ CRN [95\% CI] ($p$) & Paired-Bootstrap Seq.\ Power (med): Coup vs.\ CRN [Raw / Pooled] \\
+\midrule
+CFM \texttt{INT8} vs.\ \texttt{FP32} & 0.038 / 195.0 & $+0.014 / -0.0003$ ($\pm 0.0160$ vs.\ $\pm 0.0307$) & \textbf{2.15$\times$} [1.65,2.86] (.0002) & \textbf{3.66$\times$} [2.70,5.04] (.0002) & 0.0\% vs.\ 0.05\% (null: $1.91\times$ narrower CI) \\
+CFM \texttt{SmoothFT} vs.\ \texttt{Base} & 0.093 / 182.0 & $-0.060 / -0.0451$ ($\pm 0.0179$ vs.\ $\pm 0.0308$) & \textbf{2.05$\times$} [1.58,2.70] (.0002) & \textbf{2.95$\times$} [2.27,3.91] (.0002) & 61.3\% (445) vs.\ 28.9\% ($>$500) / 83.2\% (352) vs.\ 19.1\% ($>$500) \\
+DDPM \texttt{SmoothFT} vs.\ \texttt{Base} & 0.354 / 84.0 & $-0.086 / -0.0982$ ($\pm 0.0314$ vs.\ $\pm 0.0352$) & \textbf{1.24$\times$} [1.001,1.55] (.0396) & \textbf{1.25$\times$} [1.09,1.43] (.0014) & 99.4\% (175) vs.\ 83.4\% (296) / 98.9\% (204) vs.\ 92.0\% (259) \\
+CFM \texttt{Mid-2} vs.\ \texttt{Mid-10} & 0.362 / 105.0 & $-0.050 / -0.0516$ ($\pm 0.0347$ vs.\ $\pm 0.0385$) & 1.18$\times$ [0.99,1.41] (.0604) & \textbf{1.23$\times$} [1.06,1.45] (.0084) & 12.6\% ($>$500) vs.\ 19.2\% ($>$500) / 17.6\% ($>$500) vs.\ 12.4\% ($>$500) \\
+DDPM \texttt{INT4} vs.\ \texttt{FP32} & 0.563 / 22.0 & $-0.152 / -0.5397$ ($\pm 0.0314$ vs.\ $\pm 0.0309$) & 1.07$\times$ [0.88,1.31] (.514) & 0.97$\times$ [0.90,1.04] (.424) & 100\% (21) vs.\ 100\% (22) / 100\% (21) vs.\ 100\% (21) \\
+CFM \texttt{INT4} vs.\ \texttt{FP32} & 0.634 / 27.0 & $+0.026 / +0.1025$ ($\pm 0.0508$ vs.\ $\pm 0.0522$) & \textbf{1.13$\times$} [1.02,1.26] (.0188) & 1.05$\times$ [0.97,1.14] (.212) & 51.9\% (485) vs.\ 34.6\% ($>$500) / 48.0\% ($>$500) vs.\ 42.8\% ($>$500) \\
+CFM \texttt{Euler-2} vs.\ \texttt{Mid-10} & 0.693 / 103.0 & $+0.064 / +0.0310$ ($\pm 0.0273$ vs.\ $\pm 0.0289$) & 1.10$\times$ [0.90,1.35] (.383) & 1.12$\times$ [0.89,1.43] (.341) & 13.2\% ($>$500) vs.\ 2.7\% ($>$500) / 5.9\% ($>$500) vs.\ 5.1\% ($>$500) \\
+CFM \texttt{Euler-1} vs.\ \texttt{Mid-10} & 0.992 / 44.0 & $-0.206 / -0.3349$ ($\pm 0.0414$ vs.\ $\pm 0.0429$) & \textbf{1.19$\times$} [1.05,1.36] (.0056) & 1.07$\times$ [0.97,1.18] (.166) & 100\% (43) vs.\ 100\% (42) / 100\% (42) vs.\ 100\% (43) \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=0.99\textwidth]{figures/fig8_eps0_predictor.png}
+  \caption{(A) Zero-rollout normalized action gap $\tilde{\varepsilon}_0 = \varepsilon_0 / \varepsilon_{\mathrm{indep}}$ vs.\ continuous variance speedup across all 28 comparisons ($\rho = -0.93$, cluster-bootstrap 95\% CI $[-0.98, -0.88]$). (B) Performance gap $|\Delta|$ shows weak partial correlation once $\tilde{\varepsilon}_0$ is controlled for (partial $r = -0.25$; compare \texttt{CFM SmoothFT} at $2.95\times$ with \texttt{Midpoint-2} at $1.23\times$). (C) Uncensored 3D coupling horizon $T_{\mathrm{couple}}(\delta = 5\text{ cm})$ vs.\ $\log(1/\varepsilon_0)$ ($R^2 = 0.91$).}
+  \label{fig:eps0_law}
+\end{figure}
+
+\paragraph{Zero-Rollout Diagnostic $\tilde{\varepsilon}_0$ and Observed Threshold ($\tilde{\varepsilon}_0 \lesssim 0.25$).}
+In Table~\ref{tab:real_gaps}, \texttt{CFM SmoothFT} (30-epoch temporal chunk-jerk penalty) and \texttt{CFM Midpoint-2} produce similar progress losses ($-0.0451$ vs.\ $-0.0516$), yet \texttt{SmoothFT} ($\tilde{\varepsilon}_0 = 0.093$) gives a $2.95\times$ variance reduction ($\pm 0.0179$ vs.\ $\pm 0.0308$ CI) whereas \texttt{Midpoint-2} ($\tilde{\varepsilon}_0 = 0.362$) gives $1.23\times$. Across all 28 pairs (Figure~\ref{fig:eps0_law}A--B), the pooled Spearman rank correlation is $\rho = -0.934$. Because comparisons within each suite share reference rollouts and violate naive pooled i.i.d.\ assumptions, we report per-suite correlations (\texttt{2D CFM}: $-0.900$; \texttt{2D DDPM}: $-1.000$; \texttt{3D CFM}: $-0.900$; \texttt{3D DDPM}: $-1.000$; \texttt{3D Real-Gap CFM}: $-0.829$; \texttt{3D Real-Gap DDPM}: monotone across $n = 2$) together with a 6-suite cluster-bootstrap 95\% CI of $[-0.975, -0.885]$. Controlling for $|\Delta|$ leaves a rank partial correlation of $r = -0.882$ for $\tilde{\varepsilon}_0$, whereas $|\Delta|$ given $\tilde{\varepsilon}_0$ has $r = -0.249$. An observed threshold of $\tilde{\varepsilon}_0 \lesssim 0.25$, evaluated in $<0.1\text{ s}$ on $\sim 100$ cached initial observations without environment steps, marks the pairs that achieved at least $2\times$ sample savings in our suites. Large regressions (\texttt{Euler-1}, \texttt{DDPM INT4}) have $\tilde{\varepsilon}_0 \ge 0.56$ and stop sequentially in $21$--$43$ pairs under CRN alone.
+
+\paragraph{MuJoCo Dry-Friction Latch Check.}
+Inspecting the \texttt{AdroitHandDoor-v1} MuJoCo XML shows that \texttt{door\_hinge} has no return spring (\texttt{stiffness = 0.0}, \texttt{damping = 1.0}, \texttt{frictionloss = 2.0}) while \texttt{latch} carries high Coulomb dry friction (\texttt{frictionloss = 5.0}). Feeding pure zero-mean Gaussian action noise ($\sigma = 0.35$, 20 episodes) produces $0.0092$ mean progress ($\max - \mathrm{final} = 0.0014 < 0.11^\circ$), ruling out spring-bounce inflation of \texttt{max\_hinge}. A plausible physical hypothesis is that policies trained on 25 demonstrations often stall against the latch's dry-friction threshold when over-smoothed ($z = 0$, \texttt{SmoothFT}), whereas moderate solver or quantization error (\texttt{Euler-2}, \texttt{CFM INT4}) acts as mechanical dither that helps overcome static latch friction on both progress and binary completion ($20.2\% \to 29.2\%$ and $25.4\%$).
+
+\begin{table}[t]
+\centering
+\caption{Per-episode median $T_{\mathrm{couple}}(\delta)$ across $\delta \in [2, 20]\text{ cm}$ ($N = 500$), listing Coupled (Own CRN) steps for each pair and implied expansion rate $\hat{\lambda}_\delta = 1 / (\partial T_{\mathrm{couple}} / \partial \log \delta)$ across uncensored thresholds ($T_{\mathrm{couple}} < 200$).}
+\label{tab:delta_sweep}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{lcccccccc}
+\toprule
+3D Policy Pair: Coupled (Own CRN) & $\delta = 2\text{ cm}$ & $\delta = 3\text{ cm}$ & $\delta = 5\text{ cm}$ & $\delta = 8\text{ cm}$ & $\delta = 10\text{ cm}$ & $\delta = 15\text{ cm}$ & $\delta = 20\text{ cm}$ & $\hat{\lambda}_\delta$ ($R^2$) \\
+\midrule
+CFM \texttt{200ep} (600 vs 800) & 104 (19) & 127.5 (29) & 165 (63) & 185 (86) & 200* (97.5) & 200* (139) & 200* (167) & 0.0166 (.990) \\
+CFM \texttt{INT8 vs FP32} & 94 (19) & 106 (30) & 159 (63) & 180 (90) & 195 (99) & 200* (147.5) & 200* (168) & 0.0151 (.974) \\
+CFM \texttt{SmoothFT vs Base} & 86 (19) & 101 (30) & 151 (66) & 173 (89.5) & 182 (97) & 200* (138) & 200* (167) & 0.0157 (.976) \\
+CFM \texttt{400ep} (400 vs 800) & 30.5 (16) & 46.5 (24.5) & 81 (47) & 105 (83) & 144 (92) & 170 (110) & 196 (160) & 0.0136 (.977) \\
+CFM \texttt{Mid-2 vs Mid-10} & 22 (15) & 36 (22) & 71 (39) & 93 (78) & 105 (87.5) & 137 (107) & 168 (152.5) & 0.0162 (.980) \\
+CFM \texttt{Euler-2 vs Mid-10} & 20 (18) & 35.5 (30) & 75 (69) & 93 (91) & 103 (98.5) & 139.5 (117.5) & 161 (155.5) & 0.0165 (.985) \\
+DDPM \texttt{SmoothFT vs Base} & 22 (15) & 33 (20) & 70 (36) & 78.5 (75) & 84 (80) & 159 (99.5) & 171 (163) & 0.0154 (.899) \\
+CFM \texttt{Euler-1 vs Mid-10} & 13 (13) & 17 (18) & 26.5 (27) & 37.5 (38) & 44 (44) & 78.5 (79) & 90 (89) & 0.0299 (.884) \\
+CFM \texttt{INT4 vs FP32} & 8 (8) & 11 (10) & 16 (15) & 23 (22) & 27 (27) & 72 (70) & 85.5 (89) & 0.0308 (.770) \\
+DDPM \texttt{INT4 vs FP32} & 9 (8) & 11 (11) & 15 (15) & 20 (19) & 22 (22) & 28 (28) & 33 (33) & 0.0971 (.967) \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\paragraph{Per-Pair $\delta$-Sensitivity and Consistency With Proposition~\ref{prop:horizon}.}
+In Table~\ref{tab:delta_sweep}, every pair with $\tilde{\varepsilon}_0 \le 0.70$ (rows 1--7) stays coupled longer than its own CRN baseline at all seven thresholds $\delta \in [2, 20]\text{ cm}$, while decoupled and collapsed pairs (rows 8--10) match their own CRN baselines within $1$--$3.5$ steps. Across the seven door-interacting pairs (rows 1--7), fitted $\log \delta$ slopes give median $\hat{\lambda}_\delta = 0.0157\text{ step}^{-1}$ (range $[0.0136, 0.0166]$, $R^2 = 0.899$--$0.990$), consistent with the independently measured per-chunk contact rate $\bar{\lambda}_{\mathrm{contact}} = 0.0161\text{ step}^{-1}$ (Table~\ref{tab:3d_sweep}). For \texttt{Euler-1} and \texttt{CFM INT4}, which separate during initial free-space reaching, fitted slopes give $\hat{\lambda}_\delta = 0.0299$ and $0.0308\text{ step}^{-1}$, consistent with measured $\bar{\lambda}_{\mathrm{free}} = 0.0319\text{ step}^{-1}$. At uncensored $\delta = 5\text{ cm}$ across all 10 pairs (Figure~\ref{fig:eps0_law}C), regressing $T_{\mathrm{couple}}(5\text{ cm})$ on $\log(1/\varepsilon_0)$ gives slope $50.54 \pm 5.75$ ($R^2 = 0.9063, p = 2.19 \times 10^{-5}$), corresponding to a trajectory-averaged rate $\hat{\lambda}_\varepsilon = 0.0198\text{ step}^{-1} \in [\bar{\lambda}_{\mathrm{contact}}, \bar{\lambda}_{\mathrm{free}}]$.
+
+\FloatBarrier
+\section{Limitations and Conclusion}
+
+Our experiments are restricted to state-based 1D FiLM-ResNet policies ($3.3\text{M}$--$3.4\text{M}$ parameters) evaluated in simulated 2D \texttt{PushT} and 3D \texttt{AdroitHandDoor-v1} ($N = 500$ pairs across 28 comparisons). Training directly on the 25 raw human VR demonstrations in \texttt{AdroitHandDoor-v1} produces moderate binary completion rates ($13\%$--$34\%$, mean progress $0.49$--$0.73$), and the $\tilde{\varepsilon}_0 \lesssim 0.25$ threshold was identified across these six suites rather than pre-registered on held-out benchmarks. Testing latent noise coupling and prospectively checking the $\tilde{\varepsilon}_0$ diagnostic on RGB visuomotor policies, pretrained VLA models, higher-success 3D controllers, and physical manipulators remain open tasks for follow-up work.
+
+Within this scope, latent noise coupling is a zero-cost, unbiased drop-in modification to CRN that yields $2.0\times$--$7.9\times$ continuous (and up to $3.75\times$ binary) variance reductions when candidate policies produce nearby single-chunk actions ($\tilde{\varepsilon}_0 \lesssim 0.25$), as in checkpoint selection, \texttt{INT8} quantization checks, and post-training fine-tuning, while reverting toward standard CRN ($\sim 1.0\times$) as $\tilde{\varepsilon}_0 \to 1$. For multi-step stochastic diffusion samplers such as DDPM, practitioners must couple the full per-chunk denoising RNG stream rather than the initial Gaussian draw $z_S$ alone.
+
+\bibliographystyle{abbrvnat}
+\bibliography{references}
+
+\end{document}
