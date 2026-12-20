@@ -1,0 +1,18 @@
+# Python 3.11. Versions are the ones in the environment used for the paper.
+# Install PyTorch first for your platform/CUDA: https://pytorch.org/get-started/locally/
+torch>=2.2
+numpy==2.4.6
+scipy>=1.11
+matplotlib==3.11.2
+pyarrow==26.0.1
+huggingface_hub==2.7.0
+
+# 2D PushT environment
+gym-pusht==0.1.8
+gymnasium==1.4.0
+
+# 3D AdroitHandDoor-v1 (phase 3 / phase 4 notebooks)
+mujoco==4.1.0
+gymnasium-robotics==1.4.2
+minari==0.6.0
+h5py==3.16.0
