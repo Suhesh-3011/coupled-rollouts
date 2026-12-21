@@ -1,11 +1,11 @@
 \documentclass[11pt]{article}
 \pdfoutput=1
 
-\usepackage[margin=1in]{geometry}
+\usepackage[margin=0.95in]{geometry}
 \usepackage[T1]{fontenc}
 \usepackage[utf8]{inputenc}
 \usepackage{lmodern}
-\usepackage{microtype}
+\usepackage[expansion=false]{microtype}
 \usepackage{amsmath,amssymb,amsthm}
 \usepackage{booktabs}
 \usepackage{graphicx}
@@ -15,13 +15,16 @@
 \usepackage[numbers,sort&compress]{natbib}
 \usepackage[colorlinks=true,linkcolor=blue!60!black,citecolor=blue!60!black,urlcolor=blue!60!black]{hyperref}
 
-\captionsetup{font=small,labelfont=bf}
+\linespread{1.08}
+\setlength{\parskip}{3.5pt plus 1pt minus 0.5pt}
+\captionsetup{font=small,labelfont=bf,skip=6pt}
+\renewcommand{\arraystretch}{1.24}
 \newtheorem{proposition}{Proposition}
 
 \title{\textbf{When and Why Latent Noise Coupling Reduces Closed-Loop Evaluation Variance of Generative Robot Policies}}
 
 \author{
-  \textbf{Suhesh S} \\
+  \textbf{Suhesh Senthilkumar} \\
   SASTRA Deemed University, Thanjavur, India \\
   \texttt{suheshsen@gmail.com}
 }
@@ -44,7 +47,7 @@ Randomness in an action-chunked rollout enters through two sources: exogenous sc
 
 Sharing internal policy seeds in closed-loop robotics is a straightforward extension of CRN, and we do not present seed pairing itself as a new method. What is less clear is how the closed-loop dynamics affect it. In physical control, every action difference feeds back into future states and contact transitions. Even if two policies map the same initial draw $z_0$ to nearby actions ($\|a_A(0) - a_B(0)\| = \varepsilon_0 \ll 1$), small state differences alter subsequent observations $o_A(t) \neq o_B(t)$, grow or funnel through contact mechanics, and eventually decorrelate the two trajectories even when all later draws $z_k$ match. Practitioners therefore need to know when latent coupling holds over a task horizon and how to predict the expected variance reduction before running rollouts.
 
-We investigate these questions across 28 state-based policy comparisons ($N = 500$ episode pairs each, six experimental suites) on 2D \texttt{PushT} and 3D 28-DoF \texttt{AdroitHandDoor-v1}. Our main contributions are:
+We investigate these questions across 28 state-based policy comparisons ($N = 500$ episode pairs each, six experimental suites) on 2D \texttt{PushT} and 3D 28-DoF \texttt{AdroitHandDoor-v1} (code and evaluation data: \url{https://github.com/Suhesh-3011/coupled-rollouts}). Our main contributions are:
 \begin{enumerate}
   \item We show that the normalized zero-rollout action gap $\tilde{\varepsilon}_0 = \varepsilon_0 / \varepsilon_{\mathrm{indep}}$, measured offline on cached states without environment steps, predicts closed-loop variance reduction over CRN across all six suites (per-suite Spearman $\rho \in [-1.00, -0.83]$; pooled $\rho = -0.934$, 6-suite cluster-bootstrap 95\% CI $[-0.975, -0.885]$), while $|\Delta|$ contributes little once $\tilde{\varepsilon}_0$ is controlled for (partial rank $r = -0.249$). We also verify exact self-coupling ($\pi_A = \pi_B \implies d(t) \equiv 0$). Fair deterministic DDIM ($\eta = 0, z_S = 0$)~\citep{song2021ddim} collapses 3D door-opening success ($14.6\% \to 1.0\%$, $p = 3.6 \times 10^{-17}$) whereas random-prior DDIM shifts binary success by $+7.4$ percentage points ($p = 1.6 \times 10^{-4}$). Stochastic DDPM requires coupling the entire reverse denoising path (\texttt{Init-$z_S$ Only} gives $0.96\times$--$1.08\times$).
   \item We test logarithmic coupling-horizon scaling (Proposition~\ref{prop:horizon}) across both policy distance and separation threshold $\delta$: 2D \texttt{PushT} gives sampler-invariant slopes ($30.51 \pm 2.36$ for Flow Matching vs.\ $29.45 \pm 2.38$ for DDPM), and 3D \texttt{AdroitHandDoor} threshold sweeps ($\delta \in [2, 20]\text{ cm}$) give implied expansion rates consistent with independently measured per-chunk contact ($0.0157$ vs.\ $0.0161\text{ step}^{-1}$) and free-space ($0.0303$ vs.\ $0.0319\text{ step}^{-1}$) kinematics, together with an uncensored $\delta = 5\text{ cm}$ across-pair fit ($R^2 = 0.9063$).
@@ -102,7 +105,7 @@ Suppose coupled trajectories pass through an initial neutral or contracting phas
 Two manipulation regimes appear in our experiments. In damped Cartesian PD pushing (\texttt{2D PushT}), stabilizing free-space tracking gives $\lambda_{\mathrm{free}} \le 0$, so $T_0 = T_{\mathrm{free}} > 0$ and $\bar{\lambda} = \lambda_{\mathrm{contact}}$. In high-DoF joint-space reaching and prehensile caging (\texttt{3D AdroitHandDoor}), 28-DoF free-space reaching already diverges ($\lambda_{\mathrm{free}} > 0$, $T_0 = 0$) while handle caging can temporarily reduce local $\lambda_{\mathrm{contact}}$. Proposition~\ref{prop:horizon} implies two testable derivatives: $\partial T_{\mathrm{couple}}(\delta) / \partial \log \delta \approx 1/\bar{\lambda}$ at fixed $\varepsilon_0$, and $\partial T_{\mathrm{couple}}(\delta) / \partial \log(1/\varepsilon_0) \approx 1/\bar{\lambda}$ at fixed uncensored $\delta$.
 
 \subsection{Action-Space Empirical Optimal Transport}
-When candidate policies do not share an aligned latent space, one can draw $K$ i.i.d.\ chunks $\{A^{(i)}\}_{i=1}^K \sim \pi_A(\cdot \mid \bar{o}_A)$ and $\{B^{(j)}\}_{j=1}^K \sim \pi_B(\cdot \mid \bar{o}_B)$, solve the $K \times K$ linear assignment $\pi^* = \arg\min_{\pi \in S_K} \sum_{i=1}^K \|A^{(i)}_{0:H_e} - B^{(\pi(i))}_{0:H_e}\|_2^2$, draw $U \sim \mathrm{Uniform}(\{1,\dots,K\})$, and execute $(A^{(U)}, B^{(\pi^*(U))})$.
+When candidate policies do not share an aligned latent space, one can draw $K$ i.i.d.\ chunks $\{A^{(i)}\}_{i=1}^K \sim \pi_A(\cdot \mid \bar{o}_A)$ and $\{B^{(j)}\}_{j=1}^K \sim \pi_B(\cdot \mid \bar{o}_B)$, solve the $K \times K$ linear assignment $\pi^* = \arg\min_{\pi \in S_K}\allowbreak \sum_{i=1}^K \|A^{(i)}_{0:H_e} - B^{(\pi(i))}_{0:H_e}\|_2^2$, draw $U \sim \mathrm{Uniform}(\{1,\dots,K\})$, and execute $(A^{(U)}, B^{(\pi^*(U))})$.
 
 \begin{proposition}[Exact Marginal Unbiasedness of Empirical OT Coupling]
 \label{prop:ot}
@@ -130,7 +133,7 @@ Each GPU comparison uses $N = 500$ episode pairs. Independent baseline variance 
 \resizebox{\textwidth}{!}{%
 \begin{tabular}{lccccccc}
 \toprule
-Policy Pair & $p_A / p_B$ & $\varepsilon_0$ Coup (Ind) & $T_{\mathrm{couple}}$ Coup (CRN) & $\lambda_{\mathrm{free}} / \lambda_{\mathrm{contact}}$ & $D$: Ind $\to$ CRN $\to$ Coup & Bin Speedup vs.\ Ind / CRN [95\% CI] & Cov Speedup vs.\ Ind / CRN [95\% CI] \\
+Policy Pair & $p_A / p_B$ & \begin{tabular}{@{}c@{}}$\varepsilon_0$ Coup\\(Ind)\end{tabular} & \begin{tabular}{@{}c@{}}$T_{\mathrm{couple}}$\\Coup (CRN)\end{tabular} & $\lambda_{\mathrm{free}} / \lambda_{\mathrm{contact}}$ & \begin{tabular}{@{}c@{}}$D$: Ind $\to$\\CRN $\to$ Coup\end{tabular} & \begin{tabular}{@{}c@{}}Bin Speedup vs.\\Ind / CRN [95\% CI]\end{tabular} & \begin{tabular}{@{}c@{}}Cov Speedup vs.\\Ind / CRN [95\% CI]\end{tabular} \\
 \midrule
 20ep (380 vs 400) & 0.554 / 0.514 & 0.45 px (11.58) & 145.0 (53.5) & $-0.0037 / +0.0194$ & $0.494 \to 0.448 \to 0.312$ & \textbf{1.59$\times$} [1.40,1.82] / \textbf{1.44$\times$} [1.23,1.68] & \textbf{8.56$\times$} [4.90,19.67] / \textbf{2.56$\times$} [1.39,5.84] \\
 40ep (360 vs 400) & 0.506 / 0.514 & 0.82 px (11.67) & 128.5 (51.0) & $+0.0001 / +0.0218$ & $0.499 \to 0.444 \to 0.408$ & \textbf{1.22$\times$} [1.10,1.36] / 1.08$\times$ [0.94,1.24] & \textbf{8.72$\times$} [5.16,18.66] / \textbf{3.12$\times$} [1.87,6.43] \\
@@ -183,7 +186,7 @@ Adding 2D physical reset jitter $\sigma \in \{0, 2, 5, 10, 20\}\text{ px}$ ($\ap
 \resizebox{\textwidth}{!}{%
 \begin{tabular}{lccccccc}
 \toprule
-DDPM Pair ($S=50$) & $p_A / p_B$ & $\varepsilon_0$: Ind / Init-$z_S$ / Full & $T_{\mathrm{couple}}$: CRN / Init / Full & $\lambda_{\mathrm{free}} / \lambda_{\mathrm{contact}}$ & Bin Full vs.\ CRN [95\% CI] ($p$) & Cov Init-$z_S$ vs.\ CRN & Cov Full vs.\ CRN [95\% CI] ($p$) \\
+DDPM Pair ($S=50$) & $p_A / p_B$ & \begin{tabular}{@{}c@{}}$\varepsilon_0$: Ind /\\Init-$z_S$ / Full\end{tabular} & \begin{tabular}{@{}c@{}}$T_{\mathrm{couple}}$: CRN /\\Init / Full\end{tabular} & $\lambda_{\mathrm{free}} / \lambda_{\mathrm{contact}}$ & \begin{tabular}{@{}c@{}}Bin Full vs.\ CRN\\{[95\% CI]} ($p$)\end{tabular} & \begin{tabular}{@{}c@{}}Cov Init-$z_S$\\vs.\ CRN\end{tabular} & \begin{tabular}{@{}c@{}}Cov Full vs.\ CRN\\{[95\% CI]} ($p$)\end{tabular} \\
 \midrule
 20ep (380 vs 400) & 0.660 / 0.636 & 11.61 / 11.61 / 0.51 & 54.5 / 54.5 / 139.0 & $-0.0017 / +0.0131$ & \textbf{1.25$\times$} [1.07,1.47] (.0028) & 1.08$\times$ [1.00,1.34] & \textbf{7.36$\times$} [2.57,44.98] (.0008) \\
 40ep (360 vs 400) & 0.658 / 0.636 & 11.43 / 11.42 / 1.08 & 55.0 / 55.0 / 121.0 & $+0.0007 / +0.0176$ & 1.10$\times$ [0.95,1.29] (.181) & 1.07$\times$ [1.00,1.30] & \textbf{3.86$\times$} [1.81,13.44] (.0016) \\
@@ -215,7 +218,7 @@ We next evaluate on \texttt{AdroitHandDoor-v1} \citep{rajeswaran2018learning,fu2
 \resizebox{\textwidth}{!}{%
 \begin{tabular}{lcccccc}
 \toprule
-3D Policy Family \& Pair & $p_A / p_B$ & $\varepsilon_0$ Coup (Ind / Init-$z_S$) & $T_{\mathrm{couple}}$ Coup (CRN / Init) & $\lambda_{\mathrm{free}} / \lambda_{\mathrm{contact}}$ & Strict Binary vs.\ CRN [95\% CI] ($p$) & Progress vs.\ CRN [95\% CI] ($p$) \\
+3D Policy Family \& Pair & $p_A / p_B$ & \begin{tabular}{@{}c@{}}$\varepsilon_0$ Coup\\(Ind / Init-$z_S$)\end{tabular} & \begin{tabular}{@{}c@{}}$T_{\mathrm{couple}}$ Coup\\(CRN / Init)\end{tabular} & $\lambda_{\mathrm{free}} / \lambda_{\mathrm{contact}}$ & \begin{tabular}{@{}c@{}}Strict Binary vs.\ CRN\\{[95\% CI]} ($p$)\end{tabular} & \begin{tabular}{@{}c@{}}Progress vs.\ CRN\\{[95\% CI]} ($p$)\end{tabular} \\
 \midrule
 3D CFM: 40ep (760 vs 800) & 0.228 / 0.216 & 0.0082 (0.6059) & 200.0* (99.0) & $+0.0258 / +0.0181$ & \textbf{3.49$\times$} [2.54,5.28] (.0002) & \textbf{6.22$\times$} [4.36,9.32] (.0002) \\
 3D CFM: 80ep (720 vs 800) & 0.218 / 0.216 & 0.0169 (0.6052) & 200.0* (99.5) & $+0.0327 / +0.0162$ & \textbf{3.75$\times$} [2.66,5.79] (.0002) & \textbf{7.91$\times$} [5.41,12.49] (.0002) \\
@@ -291,7 +294,7 @@ Running converged 3D Flow Matching and 3D DDPM against independent copies of the
 \resizebox{\textwidth}{!}{%
 \begin{tabular}{lccccc}
 \toprule
-Deployment Pair ($N = 500$) & $\tilde{\varepsilon}_0$ / $T_{\mathrm{couple}}(10\text{cm})$ & Pooled Gap: Bin / Prog (95\% CI: Coup vs.\ CRN) & Bin vs.\ CRN [95\% CI] ($p$) & Prog vs.\ CRN [95\% CI] ($p$) & Paired-Bootstrap Seq.\ Power (med): Coup vs.\ CRN [Raw / Pooled] \\
+Deployment Pair ($N = 500$) & \begin{tabular}{@{}c@{}}$\tilde{\varepsilon}_0$ /\\$T_{\mathrm{couple}}(10\text{cm})$\end{tabular} & \begin{tabular}{@{}c@{}}Pooled Gap: Bin / Prog\\(95\% CI: Coup vs.\ CRN)\end{tabular} & \begin{tabular}{@{}c@{}}Bin vs.\ CRN\\{[95\% CI]} ($p$)\end{tabular} & \begin{tabular}{@{}c@{}}Prog vs.\ CRN\\{[95\% CI]} ($p$)\end{tabular} & \begin{tabular}{@{}c@{}}Paired-Bootstrap Seq.\ Power (med):\\Coup vs.\ CRN [Raw / Pooled]\end{tabular} \\
 \midrule
 CFM \texttt{INT8} vs.\ \texttt{FP32} & 0.038 / 195.0 & $+0.014 / -0.0003$ ($\pm 0.0160$ vs.\ $\pm 0.0307$) & \textbf{2.15$\times$} [1.65,2.86] (.0002) & \textbf{3.66$\times$} [2.70,5.04] (.0002) & 0.0\% vs.\ 0.05\% (null: $1.91\times$ narrower CI) \\
 CFM \texttt{SmoothFT} vs.\ \texttt{Base} & 0.093 / 182.0 & $-0.060 / -0.0451$ ($\pm 0.0179$ vs.\ $\pm 0.0308$) & \textbf{2.05$\times$} [1.58,2.70] (.0002) & \textbf{2.95$\times$} [2.27,3.91] (.0002) & 61.3\% (445) vs.\ 28.9\% ($>$500) / 83.2\% (352) vs.\ 19.1\% ($>$500) \\
